@@ -1,0 +1,9 @@
+/golang-proxy
+/origin
+*.test
+*.out
+.DS_Store
+.idea/
+.vscode/
+/admin
+/edge

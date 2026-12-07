@@ -1,0 +1,13 @@
+# Postgres for the control plane, Redis for the bus and the shared cache.
+# Data is not kept on purpose: `docker compose down` gives a clean slate.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: proxy
+      POSTGRES_PASSWORD: proxy
+      POSTGRES_DB: proxy
+    ports: ["5432:5432"]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
