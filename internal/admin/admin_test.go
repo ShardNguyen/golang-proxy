@@ -23,11 +23,17 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-// fakePub records what the admin would have told the edges.
+// fakePub records what the admin would have told the edges, and plays
+// back a fixed list of edges.
 type fakePub struct {
 	mu     sync.Mutex
 	routes [][]storage.Route
 	purges []string
+	edges  []storage.Edge
+}
+
+func (p *fakePub) Edges(context.Context) ([]storage.Edge, error) {
+	return p.edges, nil
 }
 
 func (p *fakePub) PublishRoutes(_ context.Context, routes []storage.Route) error {
@@ -151,6 +157,20 @@ func TestPurge(t *testing.T) {
 
 	if w := ta.call(http.MethodPost, "/api/cache/purge?prefix=img", ""); w.Code != http.StatusBadRequest {
 		t.Fatalf("prefix without slash: status %d, want 400", w.Code)
+	}
+}
+
+func TestListEdges(t *testing.T) {
+	ta := newAdmin()
+	ta.pub.edges = []storage.Edge{{URL: "http://localhost:8080", Prefixes: []string{"/"}}}
+
+	w := ta.call(http.MethodGet, "/api/edges", "")
+	var got []storage.Edge
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s", w.Code, w.Body)
+	}
+	if len(got) != 1 || got[0].URL != "http://localhost:8080" || got[0].Prefixes[0] != "/" {
+		t.Fatalf("edges = %+v", got)
 	}
 }
 

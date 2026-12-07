@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -61,5 +62,32 @@ func TestListenReceivesEvents(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("no event, want %+v", want)
 		}
+	}
+}
+
+func TestEdgesShowsLiveEdgesOnly(t *testing.T) {
+	ctx := context.Background()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	b := New(rdb)
+
+	if err := b.Announce(ctx, storage.Edge{URL: "http://localhost:8081", Prefixes: []string{"/"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = b.Announce(ctx, storage.Edge{URL: "http://localhost:8080"})
+
+	// An edge that crashed a minute ago: its last heartbeat is still there.
+	old, _ := json.Marshal(storage.Edge{URL: "http://dead:8080", SeenAt: time.Now().Add(-time.Minute)})
+	rdb.HSet(ctx, edgesKey, "http://dead:8080", old)
+
+	edges, err := b.Edges(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(edges) != 2 || edges[0].URL != "http://localhost:8080" || edges[1].Prefixes[0] != "/" {
+		t.Fatalf("Edges = %+v, want the two live ones sorted by URL", edges)
+	}
+	if mr.HGet(edgesKey, "http://dead:8080") != "" {
+		t.Error("the dead edge should have been deleted")
 	}
 }

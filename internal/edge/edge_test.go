@@ -216,3 +216,30 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// announcer records heartbeats.
+type announcer chan storage.Edge
+
+func (a announcer) Announce(_ context.Context, e storage.Edge) error {
+	a <- e
+	return nil
+}
+
+func TestHeartbeatReportsRoutes(t *testing.T) {
+	e := New(memory.NewCache(), memory.NewCache())
+	e.SetRoutes([]storage.Route{{Prefix: "/"}, {Prefix: "/api"}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	beats := make(announcer, 1)
+	go e.Heartbeat(ctx, beats, "http://localhost:8080", time.Hour)
+
+	select {
+	case got := <-beats: // the first one is sent right away
+		if got.URL != "http://localhost:8080" || len(got.Prefixes) != 2 || got.Prefixes[0] != "/api" {
+			t.Fatalf("heartbeat = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no heartbeat at start-up")
+	}
+}

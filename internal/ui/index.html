@@ -23,15 +23,20 @@
   .stats b { font-size: 20px; }
   #msg { min-height: 1.5em; color: #c2185b; }
   .empty { color: #6b8794; font-style: italic; }
+  .hint { font-size: 13px; color: #3b5966; margin: 6px 0 0; }
+  .via { display: block; white-space: nowrap; }
+  .via a { color: #00607a; }
+  .via .to { color: #3b5966; }
+  .tag { font-size: 12px; padding: 1px 6px; border-radius: 8px; background: #fde7ef; color: #c2185b; }
 </style>
 </head>
 <body>
 <h1>Control plane</h1>
-<p class="sub">Saving a route writes it to Postgres, then Redis tells every edge (<code>:8080</code>) to reload. Edges never read the database.</p>
+<p class="sub">Saving a route writes it to Postgres, then Redis tells every edge to reload. Edges never read the database. Clients call an edge; the edge picks the route with the longest matching prefix and forwards to its upstream, path unchanged.</p>
 
 <h2>Routes</h2>
 <table>
-  <thead><tr><th>Prefix</th><th>Upstream</th><th>Cache TTL</th><th></th></tr></thead>
+  <thead><tr><th>Prefix</th><th>Upstream</th><th>Cache TTL</th><th>Call via edge → forwarded to</th><th></th></tr></thead>
   <tbody id="routes"></tbody>
 </table>
 <form id="add">
@@ -40,7 +45,15 @@
   <label>TTL (seconds) <input name="cache_ttl" type="number" min="0" value="30" style="width:90px"></label>
   <button type="submit">Save route</button>
 </form>
+<p class="hint">Upstream is dialled by the edge, not by your browser: with <code>make up</code> use <code>http://origin:9000</code> (Docker service name), with <code>go run</code> use <code>http://localhost:9000</code>. A real site works too, e.g. prefix <code>/react</code> → <code>https://coreui.io</code>: the path is kept, so <code>/react/docs/</code> fetches <code>https://coreui.io/react/docs/</code>.</p>
 <div id="msg"></div>
+
+<h2>Edges online</h2>
+<p class="sub">Each edge writes a heartbeat to Redis every 2s with the routes it has loaded; the admin only reads that list, it never calls an edge. An edge silent for 10s drops off.</p>
+<table>
+  <thead><tr><th>Edge (public URL)</th><th>Routes loaded</th><th>Last heartbeat</th></tr></thead>
+  <tbody id="edges"></tbody>
+</table>
 
 <h2>Shared cache (Redis, L2)</h2>
 <p class="sub">Each edge also keeps a short-lived local copy (L1) in its own memory. The admin cannot see L1; a purge reaches it through pub/sub.</p>
@@ -95,11 +108,42 @@ async function api(method, path, body) {
   return res.status === 204 ? null : res.json();
 }
 
-async function loadRoutes() {
-  const routes = await api("GET", "/api/routes");
+// via lists, for one route, the URL to call on each edge and where that
+// edge forwards it. An edge that has not loaded the route yet says so.
+function via(r, edges) {
+  const td = document.createElement("td");
+  if (edges.length === 0) {
+    td.textContent = "no edge online";
+    td.className = "empty";
+    return td;
+  }
+  const upstream = r.upstream.replace(/\/$/, "");
+  for (const e of edges) {
+    const line = document.createElement("span");
+    line.className = "via mono";
+    const a = document.createElement("a");
+    a.href = e.url + r.prefix;
+    a.target = "_blank";
+    a.textContent = e.url.replace(/^https?:\/\//, "") + r.prefix;
+    const to = document.createElement("span");
+    to.className = "to";
+    to.textContent = " → " + upstream + r.prefix;
+    line.append(a, to);
+    if (!e.prefixes.includes(r.prefix)) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = "not loaded yet";
+      line.append(" ", tag);
+    }
+    td.append(line);
+  }
+  return td;
+}
+
+function renderRoutes(routes, edges) {
   const tbody = $("routes");
   tbody.replaceChildren();
-  if (routes.length === 0) emptyRow(tbody, 4, "No routes yet: every request to :8080 gets 404.");
+  if (routes.length === 0) emptyRow(tbody, 5, "No routes yet: every request to an edge gets 404.");
   for (const r of routes) {
     const tr = document.createElement("tr");
     const actions = document.createElement("td");
@@ -108,13 +152,24 @@ async function loadRoutes() {
       " ",
       button("Delete", () => run(() => api("DELETE", "/api/routes?prefix=" + encodeURIComponent(r.prefix)))),
     );
-    tr.append(cell(r.prefix, true), cell(r.upstream, true), cell(r.cache_ttl ? r.cache_ttl + "s" : "off"), actions);
+    tr.append(cell(r.prefix, true), cell(r.upstream, true), cell(r.cache_ttl ? r.cache_ttl + "s" : "off"), via(r, edges), actions);
     tbody.append(tr);
   }
 }
 
-async function loadCache() {
-  const st = await api("GET", "/api/cache");
+function renderEdges(edges) {
+  const tbody = $("edges");
+  tbody.replaceChildren();
+  if (edges.length === 0) emptyRow(tbody, 3, "No edge online. Start one: make up, or go run ./cmd/edge.");
+  for (const e of edges) {
+    const tr = document.createElement("tr");
+    const ago = Math.max(0, Math.round((Date.now() - Date.parse(e.seen_at)) / 1000));
+    tr.append(cell(e.url, true), cell(e.prefixes.join("  ") || "none", true), cell(ago + "s ago"));
+    tbody.append(tr);
+  }
+}
+
+function renderCache(st) {
   const tbody = $("cache");
   tbody.replaceChildren();
   if (st.items.length === 0) emptyRow(tbody, 4, "Cache is empty.");
@@ -132,7 +187,14 @@ async function run(action) {
 }
 
 async function refresh() {
-  try { await Promise.all([loadRoutes(), loadCache()]); }
+  try {
+    const [routes, edges, cache] = await Promise.all([
+      api("GET", "/api/routes"), api("GET", "/api/edges"), api("GET", "/api/cache"),
+    ]);
+    renderRoutes(routes, edges);
+    renderEdges(edges);
+    renderCache(cache);
+  }
   catch (e) { $("msg").textContent = "Control plane unreachable: " + e.message; }
 }
 

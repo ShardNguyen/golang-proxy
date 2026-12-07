@@ -60,10 +60,13 @@ services:
 
   # Data plane: two edges from the same image, sharing Redis. Each keeps
   # its own L1, which is how HIT-LOCAL and HIT-SHARED become visible.
+  # -url is the address on the host, shown in the admin UI: both listen
+  # on :8080 inside their container, so neither can guess it.
   edge1: &edge
     build: { context: ., args: { APP: edge } }
     image: golang-proxy-edge
     restart: unless-stopped
+    command: ["-url", "http://localhost:8080"]
     environment:
       REDIS_ADDR: redis:6379
       GIN_MODE: release
@@ -73,4 +76,5 @@ services:
 
   edge2:
     <<: *edge
+    command: ["-url", "http://localhost:8081"]
     ports: ["8081:8080"]

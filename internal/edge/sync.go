@@ -49,6 +49,33 @@ func (e *Edge) Sync(ctx context.Context, src Source, every time.Duration) {
 	}
 }
 
+// Announcer lets the control plane see this edge. *bus.Bus is one.
+type Announcer interface {
+	Announce(ctx context.Context, e storage.Edge) error
+}
+
+// Heartbeat tells the control plane every `every` that this edge is
+// alive at url and which routes it has loaded, until ctx is done.
+// It is for display only: routing works the same without it.
+func (e *Edge) Heartbeat(ctx context.Context, to Announcer, url string, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		info := storage.Edge{URL: url, Prefixes: []string{}}
+		for _, rt := range e.Routes() {
+			info.Prefixes = append(info.Prefixes, rt.Prefix)
+		}
+		if err := to.Announce(ctx, info); err != nil {
+			e.log.Warn("heartbeat failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 // apply handles one event from the control plane.
 func (e *Edge) apply(ctx context.Context, src Source, ev bus.Event) {
 	switch ev.Kind {

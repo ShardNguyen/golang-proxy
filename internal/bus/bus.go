@@ -8,12 +8,18 @@
 //   - A pub/sub channel says "something changed" right away. Pub/sub is
 //     fire-and-forget: an edge that is disconnected at that moment never
 //     sees the message. That is why the snapshot and the timer exist.
+//
+// The other direction is only for display: each edge writes a heartbeat
+// into a hash (Announce), so the admin can list the live edges (Edges)
+// without ever calling one.
 package bus
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -23,7 +29,12 @@ import (
 const (
 	channel     = "proxy:events"
 	snapshotKey = "proxy:routes"
+	edgesKey    = "proxy:edges" // hash: edge URL → its last heartbeat as JSON
 )
+
+// EdgeTimeout is how long an edge may stay silent before Edges drops it.
+// Edges send a heartbeat a few times within it.
+const EdgeTimeout = 10 * time.Second
 
 // Kinds of Event.
 const (
@@ -108,6 +119,38 @@ func (b *Bus) Listen(ctx context.Context, handle func(Event)) error {
 			handle(ev)
 		}
 	}
+}
+
+// Announce records a heartbeat from an edge: it is alive, reachable at
+// e.URL, and has e.Prefixes loaded.
+func (b *Bus) Announce(ctx context.Context, e storage.Edge) error {
+	e.SeenAt = time.Now()
+	raw, _ := json.Marshal(e) // Edge always encodes
+	if err := b.rdb.HSet(ctx, edgesKey, e.URL, raw).Err(); err != nil {
+		return fmt.Errorf("announce: %w", err)
+	}
+	return nil
+}
+
+// Edges returns the edges heard from within EdgeTimeout, sorted by URL.
+// Older entries belong to edges that stopped or crashed, so they are
+// deleted here.
+func (b *Bus) Edges(ctx context.Context) ([]storage.Edge, error) {
+	all, err := b.rdb.HGetAll(ctx, edgesKey).Result()
+	if err != nil {
+		return nil, fmt.Errorf("read edges: %w", err)
+	}
+	edges := []storage.Edge{}
+	for url, raw := range all {
+		var e storage.Edge
+		if json.Unmarshal([]byte(raw), &e) != nil || time.Since(e.SeenAt) > EdgeTimeout {
+			b.rdb.HDel(ctx, edgesKey, url) // gone; best effort
+			continue
+		}
+		edges = append(edges, e)
+	}
+	sort.Slice(edges, func(i, j int) bool { return edges[i].URL < edges[j].URL })
+	return edges, nil
 }
 
 func (b *Bus) publish(ctx context.Context, ev Event) error {

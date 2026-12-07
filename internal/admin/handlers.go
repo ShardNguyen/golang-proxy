@@ -85,11 +85,22 @@ func (a *Admin) purge(c *gin.Context) {
 		a.fail(c, http.StatusServiceUnavailable, err)
 		return
 	}
-	if err := a.pub.PublishPurge(c.Request.Context(), prefix); err != nil {
+	if err := a.bus.PublishPurge(c.Request.Context(), prefix); err != nil {
 		a.fail(c, http.StatusServiceUnavailable, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"purged": n})
+}
+
+// listEdges: GET /api/edges. The edges that sent a heartbeat lately,
+// with the routes each one has loaded. Read from Redis, not from the edges.
+func (a *Admin) listEdges(c *gin.Context) {
+	edges, err := a.bus.Edges(c.Request.Context())
+	if err != nil {
+		a.fail(c, http.StatusServiceUnavailable, err)
+		return
+	}
+	c.JSON(http.StatusOK, edges)
 }
 
 // fail logs the real error and sends it to the caller. This API is for

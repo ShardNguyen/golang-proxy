@@ -4,11 +4,12 @@
 // A change goes through three places, in this order:
 //
 //  1. Postgres (storage.RouteRepository): the source of truth.
-//  2. Redis snapshot + pub/sub (Publisher): how edges hear about it.
+//  2. Redis snapshot + pub/sub (Bus): how edges hear about it.
 //  3. Each edge's memory: updated by edge.Sync, not by this package.
 //
 // The admin never calls an edge directly, so it does not need to know
-// how many edges exist or where they run.
+// how many edges exist or where they run. It can still show them: each
+// edge writes a heartbeat into Redis, and GET /api/edges reads it.
 package admin
 
 import (
@@ -23,10 +24,12 @@ import (
 	"golang-proxy/internal/ui"
 )
 
-// Publisher tells the edges about changes. *bus.Bus is one.
-type Publisher interface {
-	PublishRoutes(ctx context.Context, routes []storage.Route) error
-	PublishPurge(ctx context.Context, prefix string) error
+// Bus is how the admin and the edges talk, always through Redis.
+// *bus.Bus is one.
+type Bus interface {
+	PublishRoutes(ctx context.Context, routes []storage.Route) error // tell edges
+	PublishPurge(ctx context.Context, prefix string) error           // tell edges
+	Edges(ctx context.Context) ([]storage.Edge, error)               // hear from edges
 }
 
 // Admin serves the control plane API and UI. Create it with New.
@@ -40,13 +43,13 @@ type Admin struct {
 
 	routes storage.RouteRepository
 	cache  storage.Cache // the shared L2 cache; edges purge their own L1
-	pub    Publisher
+	bus    Bus
 	log    *slog.Logger
 }
 
 // New returns an admin over the given storage.
-func New(routes storage.RouteRepository, cache storage.Cache, pub Publisher) *Admin {
-	return &Admin{routes: routes, cache: cache, pub: pub, log: slog.Default()}
+func New(routes storage.RouteRepository, cache storage.Cache, bus Bus) *Admin {
+	return &Admin{routes: routes, cache: cache, bus: bus, log: slog.Default()}
 }
 
 // Handler returns the HTTP handler: the UI at / and the JSON API at /api.
@@ -62,6 +65,7 @@ func (a *Admin) Handler() http.Handler {
 	api.DELETE("/routes", a.deleteRoute) // ?prefix=/api
 	api.GET("/cache", a.listCache)
 	api.POST("/cache/purge", a.purge) // ?prefix=/img, default "/"
+	api.GET("/edges", a.listEdges)
 	return r
 }
 
@@ -71,7 +75,7 @@ func (a *Admin) Publish(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return a.pub.PublishRoutes(ctx, routes)
+	return a.bus.PublishRoutes(ctx, routes)
 }
 
 // Republish calls Publish every `every` until ctx is done. It repairs

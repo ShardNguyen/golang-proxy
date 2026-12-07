@@ -29,6 +29,14 @@ type Route struct {
 	CacheTTL int    `json:"cache_ttl"` // seconds; 0 means never cache
 }
 
+// Edge is what an edge says about itself in its heartbeat. The admin
+// only shows it; nothing routes by it.
+type Edge struct {
+	URL      string    `json:"url"`      // where clients reach this edge: "http://localhost:8080"
+	Prefixes []string  `json:"prefixes"` // routes it has loaded right now
+	SeenAt   time.Time `json:"seen_at"`  // time of the last heartbeat
+}
+
 // Matches reports whether path belongs to this route.
 func (r Route) Matches(path string) bool {
 	return PathUnder(path, r.Prefix)
