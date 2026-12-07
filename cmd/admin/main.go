@@ -1,6 +1,6 @@
 // admin runs the control plane: the JSON API and the UI on one port.
 //
-//	docker compose up -d   # Postgres + Redis
+//	make deps              # Postgres + Redis only
 //	go run ./cmd/admin     # http://127.0.0.1:9090
 //
 // Settings come from the environment so the same binary runs anywhere:
@@ -40,7 +40,7 @@ func main() {
 
 	routes := postgres.NewRouteRepository(db)
 	if err := routes.Migrate(ctx); err != nil {
-		log.Fatalf("migrate: %v (is `docker compose up -d` running?)", err)
+		log.Fatalf("migrate: %v (is `make deps` running?)", err)
 	}
 
 	rdb := redis.NewClient(&redis.Options{Addr: env("REDIS_ADDR", "localhost:6379")})

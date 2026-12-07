@@ -22,23 +22,37 @@ Một reverse proxy kèm cache kiểu CDN, viết gọn để học. Dùng [gin]
 
 ## Chạy thử
 
+Cách nhanh nhất: mọi thứ chạy trong Docker, build từ chính repo này (`Dockerfile` + `docker-compose.yml`).
+
 ```sh
-docker compose up -d             # Postgres :5432 + Redis :6379
+make up      # build image, chạy postgres, redis, origin, admin, edge1 :8080, edge2 :8081
+make demo    # thêm route "/" -> http://origin:9000, rồi gọi 3 lần:
+             #   localhost:8080/hello  X-Cache: MISS        ~300ms, origin nhận request
+             #   localhost:8080/hello  X-Cache: HIT-LOCAL   ~1ms, lấy từ RAM của edge này
+             #   localhost:8081/hello  X-Cache: HIT-SHARED  edge kia chưa có L1, lấy từ Redis
+make logs s=edge1   # xem log một service
+make down           # dừng và xoá hết, không giữ dữ liệu
+```
+
+UI ở http://127.0.0.1:9090. `make` không tham số liệt kê mọi lệnh.
+
+Khi sửa code và muốn chạy bằng `go run`, chỉ bật Postgres và Redis trong Docker:
+
+```sh
+make deps                        # Postgres :5432 + Redis :6379
 go run ./cmd/origin              # terminal 1: origin giả, chậm 300ms
 go run ./cmd/admin               # terminal 2: control plane, mở http://127.0.0.1:9090
 go run ./cmd/edge                # terminal 3: edge :8080
 go run ./cmd/edge -addr :8081    # terminal 4 (tuỳ chọn): edge thứ hai
-```
 
-```sh
 curl -X POST 127.0.0.1:9090/api/routes -d '{"prefix":"/","upstream":"http://localhost:9000","cache_ttl":60}'
-curl -i localhost:8080/hello     # X-Cache: MISS        ~300ms, origin nhận request
-curl -i localhost:8080/hello     # X-Cache: HIT-LOCAL   ~1ms, lấy từ RAM của edge này
-curl -i localhost:8081/hello     # X-Cache: HIT-SHARED  edge kia chưa có L1, lấy từ Redis
+curl -i localhost:8080/hello
 curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'   # xoá L2, báo mọi edge xoá L1
 ```
 
-Test: `go vet ./... && go test -race ./...`. Không cần Docker: Redis được giả bằng miniredis, test Postgres chỉ chạy khi có `DATABASE_URL`.
+Chú ý upstream: trong Docker, edge gọi origin bằng tên service (`http://origin:9000`); với `go run`, edge chạy trên máy bạn nên dùng `http://localhost:9000`. Sai chỗ này edge sẽ trả 502.
+
+Test: `make test` (gofmt, `go vet`, `go test -race`). Không cần Docker: Redis được giả bằng miniredis, test Postgres chỉ chạy khi có `DATABASE_URL`.
 
 ## Đọc code theo thứ tự này
 

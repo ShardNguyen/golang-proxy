@@ -171,22 +171,21 @@ footer{padding:24px max(5vw,16px);font-size:14px;color:var(--mute)}
 <section class="band" id="run"><div class="wrap sec">
   <div>
     <h2>Chạy được trong 5 phút</h2>
-    <p>Bốn terminal: Postgres và Redis trong Docker, một origin giả, admin, edge. Header <code>X-Cache</code> cho biết câu trả lời đến từ đâu.</p>
-    <p class="note">Test không cần Docker: Redis được giả bằng miniredis. Chạy <code>go vet ./... && go test -race ./...</code>.</p>
+    <p><code>make up</code> build image từ repo và chạy cả hệ thống trong Docker: Postgres, Redis, origin giả, admin, hai edge. <code>make demo</code> thêm route rồi gọi 3 lần. Header <code>X-Cache</code> cho biết câu trả lời đến từ đâu.</p>
+    <p class="note">Trong Docker, upstream là <code>http://origin:9000</code> (tên service). Khi chạy <code>make deps</code> + <code>go run</code> trên máy, dùng <code>http://localhost:9000</code>.</p>
+    <p class="note">Test không cần Docker: Redis được giả bằng miniredis. Chạy <code>make test</code>.</p>
   </div>
   <div>
     <button type="button" data-copy="cmds">Copy lệnh</button>
-<pre id="cmds"><code>docker compose up -d            # Postgres :5432, Redis :6379
-go run ./cmd/origin             # origin giả :9000
-go run ./cmd/admin              # http://127.0.0.1:9090
-go run ./cmd/edge               # edge :8080
-go run ./cmd/edge -addr :8081   # edge thứ hai
+<pre id="cmds"><code>make up        # build + chạy: postgres, redis, origin, admin, edge1 :8080, edge2 :8081
+make demo      # route "/" -> http://origin:9000, rồi:
+               #   :8080/hello  MISS        ~300ms
+               #   :8080/hello  HIT-LOCAL   L1 của edge này
+               #   :8081/hello  HIT-SHARED  edge kia lấy từ Redis
+make logs s=edge1
+make down
 
-curl -X POST 127.0.0.1:9090/api/routes \
-  -d '{"prefix":"/","upstream":"http://localhost:9000","cache_ttl":60}'
-curl -i localhost:8080/hello    # MISS        ~300ms
-curl -i localhost:8080/hello    # HIT-LOCAL   L1 của edge này
-curl -i localhost:8081/hello    # HIT-SHARED  edge kia lấy từ Redis
+curl -i localhost:8080/hello
 curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'</code></pre>
   </div>
 </div></section>
