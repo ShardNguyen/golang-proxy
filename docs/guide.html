@@ -172,6 +172,7 @@ footer{padding:24px max(5vw,16px);font-size:14px;color:var(--mute)}
   <div>
     <h2>Chạy được trong 5 phút</h2>
     <p><code>make up</code> build image từ repo và chạy cả hệ thống trong Docker: Postgres, Redis, origin giả, admin, hai edge. <code>make demo</code> thêm route rồi gọi 3 lần. Header <code>X-Cache</code> cho biết câu trả lời đến từ đâu.</p>
+    <p>UI ở <code>http://127.0.0.1:9090</code>: mỗi route hiện URL để gọi qua từng edge và upstream mà edge sẽ chuyển tới; bảng <b>Edges online</b> liệt kê edge đang chạy và route nó đã nạp. Thử thêm một site thật: prefix <code>/react</code> → <code>https://coreui.io</code>, rồi mở <code>localhost:8080/react/docs/</code>. Path giữ nguyên, nên edge gọi <code>https://coreui.io/react/docs/</code>.</p>
     <p class="note">Trong Docker, upstream là <code>http://origin:9000</code> (tên service). Khi chạy <code>make deps</code> + <code>go run</code> trên máy, dùng <code>http://localhost:9000</code>.</p>
     <p class="note">Test không cần Docker: Redis được giả bằng miniredis. Chạy <code>make test</code>.</p>
   </div>
@@ -212,7 +213,7 @@ curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'</code></pre>
     <p>Một thay đổi đi qua ba chỗ, đúng thứ tự trên sơ đồ: ① API lưu vào Postgres, ② publish lên Redis, ③ mỗi edge tự lấy về. Edge không bao giờ đọc Postgres, admin không bao giờ gọi edge. Nhờ vậy DB chết thì site vẫn chạy, và bật thêm edge không cần báo ai.</p>
     <ul class="refs">
       <li><code>internal/admin/admin.go:1</code>: doc comment mô tả ba bước</li>
-      <li><code>internal/admin/admin.go:69</code> <b>Publish</b>: đọc Postgres, đẩy snapshot</li>
+      <li><code>internal/admin/admin.go:73</code> <b>Publish</b>: đọc Postgres, đẩy snapshot</li>
       <li><code>cmd/admin/main.go</code>, <code>cmd/edge/main.go</code>: ai nối với cái gì</li>
     </ul>
   </div>
@@ -226,8 +227,8 @@ curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'</code></pre>
     <p>Có ba cài đặt. <b>memory</b> là map cộng mutex, dùng làm L1. <b>rediscache</b> lưu key <code>cache:&lt;uri&gt;</code> và để Redis tự xoá khi hết TTL. <b>postgres</b> là bảng <code>routes</code> với prefix làm khoá chính, Save là upsert có tham số <code>$1..$3</code>.</p>
     <p>Đổi Redis sang Memcached chỉ cần viết thêm một cài đặt; edge không sửa dòng nào.</p>
     <ul class="refs">
-      <li><code>internal/storage/storage.go:39</code> <b>PathUnder</b>: so theo từng segment</li>
-      <li><code>internal/storage/storage.go:90</code> <b>KeyUnder</b>: bỏ query rồi so path</li>
+      <li><code>internal/storage/storage.go:47</code> <b>PathUnder</b>: so theo từng segment</li>
+      <li><code>internal/storage/storage.go:98</code> <b>KeyUnder</b>: bỏ query rồi so path</li>
       <li><code>internal/storage/rediscache/cache.go:71</code> <b>Purge</b>, <code>:122</code> <b>keys</b>: SCAN chứ không KEYS</li>
       <li><code>internal/storage/postgres/routes.go:61</code> <b>Save</b>: <code>ON CONFLICT DO UPDATE</code></li>
     </ul>
@@ -240,10 +241,12 @@ curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'</code></pre>
     <h2>Bus: tin nhắn để nhanh, snapshot để đúng</h2>
     <p>Redis làm hai việc. Key <code>proxy:routes</code> giữ toàn bộ route dạng JSON, ai cần thì đọc lúc nào cũng được. Kênh <code>proxy:events</code> báo "có thay đổi" ngay lập tức, nhưng pub/sub là fire-and-forget: edge nào không đang nghe thì mất tin đó luôn.</p>
     <p>Ghép hai cái lại: event cho tốc độ, snapshot cộng timer cho độ đúng. Event chỉ mang <code>kind</code> (routes hoặc purge) và <code>prefix</code>; edge tự đi đọc snapshot chứ không tin dữ liệu trong event.</p>
+    <p>Chiều ngược lại chỉ có heartbeat: mỗi 2 giây edge ghi "tôi là ai, đã nạp route nào" vào hash <code>proxy:edges</code>. Admin đọc hash này để UI hiện danh sách edge; quá 10 giây không thấy heartbeat thì coi là đã tắt và xoá. Đây chỉ là để hiển thị: không có gì route theo nó, nên admin vẫn không cần biết edge ở đâu.</p>
     <ul class="refs">
-      <li><code>internal/bus/bus.go:52</code> <b>PublishRoutes</b>: ghi snapshot rồi mới gửi event</li>
-      <li><code>internal/bus/bus.go:64</code> <b>PublishPurge</b>, <code>:69</code> <b>Routes</b>, <code>:87</code> <b>Listen</b></li>
-      <li><code>internal/admin/admin.go:79</code> <b>Republish</b>: publish lại mỗi 30s</li>
+      <li><code>internal/bus/bus.go:63</code> <b>PublishRoutes</b>: ghi snapshot rồi mới gửi event</li>
+      <li><code>internal/bus/bus.go:75</code> <b>PublishPurge</b>, <code>:80</code> <b>Routes</b>, <code>:98</code> <b>Listen</b></li>
+      <li><code>internal/bus/bus.go:126</code> <b>Announce</b>, <code>:138</code> <b>Edges</b>: heartbeat của edge</li>
+      <li><code>internal/admin/admin.go:83</code> <b>Republish</b>: publish lại mỗi 30s</li>
     </ul>
   </div>
   <div class="qs" data-sec="bus"></div>
@@ -291,8 +294,9 @@ curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'</code></pre>
     <h2>Sync: edge tự nghe control plane</h2>
     <p>Khi bật, edge đọc snapshot một lần. Sau đó một goroutine đọc lại mỗi 30 giây, còn vòng chính nghe pub/sub. Mất kết nối thì chờ một giây, đọc lại snapshot để bù phần đã lỡ, rồi nghe tiếp.</p>
     <p>Event <code>routes</code> làm edge đọc lại snapshot. Event <code>purge</code> chỉ xoá L1, vì admin đã xoá L2 trước khi gửi. Đọc snapshot lỗi thì giữ bảng cũ: route cũ còn hơn không có route nào.</p>
+    <p>Song song, <code>Heartbeat</code> gửi URL của edge (cờ <code>-url</code>) và các prefix đang nạp lên Redis. Nhờ đó UI biết route mới đã tới edge nào chưa.</p>
     <ul class="refs">
-      <li><code>internal/edge/sync.go:23</code> <b>Sync</b>, <code>:53</code> <b>apply</b>, <code>:66</code> <b>reload</b></li>
+      <li><code>internal/edge/sync.go:23</code> <b>Sync</b>, <code>:60</code> <b>Heartbeat</b>, <code>:80</code> <b>apply</b>, <code>:93</code> <b>reload</b></li>
       <li><code>internal/edge/sync.go</code> <b>Source</b>: interface để test chạy không cần Redis</li>
     </ul>
   </div>
@@ -303,10 +307,10 @@ curl -X POST '127.0.0.1:9090/api/cache/purge?prefix=/hello'</code></pre>
   <div>
     <h2>Admin và UI: cửa duy nhất để đổi cấu hình</h2>
     <p>API là JSON trong <code>handlers.go</code>. Lưu route đi theo thứ tự: validate, ghi Postgres, publish. Publish lỗi thì trả 500 và nói rõ "saved, but edges were not told"; Republish sẽ sửa sau. Purge xoá L2 rồi gửi event để mỗi edge xoá L1 của nó.</p>
-    <p><code>cleanRoute</code> chặn input xấu ngay cửa: prefix phải bắt đầu bằng "/", bỏ "/" ở cuối, upstream phải là <code>http(s)://host</code>, TTL không âm. UI là một file HTML được nhúng vào binary, chỉ gọi đúng các API trên.</p>
+    <p><code>cleanRoute</code> chặn input xấu ngay cửa: prefix phải bắt đầu bằng "/", bỏ "/" ở cuối, upstream phải là <code>http(s)://host</code>, TTL không âm. UI là một file HTML được nhúng vào binary, chỉ gọi đúng các API trên, kể cả <code>GET /api/edges</code> để hiện edge đang online.</p>
     <p>Lỗ hổng cố ý: admin chưa kiểm tra token (bài 7), nên nó chỉ nghe ở 127.0.0.1.</p>
     <ul class="refs">
-      <li><code>internal/admin/handlers.go:24</code> saveRoute, <code>:47</code> deleteRoute, <code>:66</code> listCache, <code>:77</code> purge</li>
+      <li><code>internal/admin/handlers.go:24</code> saveRoute, <code>:47</code> deleteRoute, <code>:66</code> listCache, <code>:77</code> purge, <code>:97</code> listEdges</li>
       <li><code>internal/admin/validate.go:14</code> <b>cleanRoute</b></li>
       <li><code>internal/ui/ui.go</code>: <code>//go:embed index.html</code></li>
     </ul>
@@ -379,7 +383,7 @@ const QS = [
   {s:'planes', q:'Vì sao admin không gọi HTTP thẳng tới từng edge để báo route mới?', o:['Vì HTTP chậm hơn Redis','Vì gin không cho gửi request ra ngoài','Vì Postgres không cho admin biết IP','Vì admin sẽ phải biết danh sách mọi edge; edge mới bật hoặc đang tắt sẽ bị sót'], h:'Thử tưởng tượng có 50 edge, 3 con đang restart. Ai phải nhớ danh sách đó?'},
   {s:'planes', q:'UI (internal/ui/index.html) có logic riêng không?', o:['Có, nó ghi thẳng vào Postgres','Có, nó tự gửi event lên Redis','Không, nó chỉ gọi /api; curl làm được mọi thứ UI làm','Nó là một edge chạy trong trình duyệt'], h:'Đọc hàm api() trong index.html và ui.go. UI nói chuyện với ai?'},
   {s:'storage', q:'L1 và L2 cùng là kiểu storage.Cache. Lợi ích chính là gì?', o:['Code chạy nhanh hơn vì Go tối ưu interface','Chain gọi Get/Set giống nhau cho cả hai; test thay Redis bằng miniredis; đổi Redis sang thứ khác không sửa edge','Go bắt buộc mọi cache phải có interface','Để Redis tự đồng bộ với RAM'], h:'Xem fromLocal và fromShared: khác nhau ở đâu ngoài tên biến?'},
-  {s:'storage', q:'PathUnder("/apiary", "/api") trả về gì?', o:['true, vì chuỗi bắt đầu bằng "/api"','true nếu route có TTL','panic vì path dài hơn prefix','false, vì so theo từng segment; ký tự sau "/api" phải là "/" hoặc hết chuỗi'], h:'Đọc storage.go:39. Biến rest là gì trong trường hợp này?'},
+  {s:'storage', q:'PathUnder("/apiary", "/api") trả về gì?', o:['true, vì chuỗi bắt đầu bằng "/api"','true nếu route có TTL','panic vì path dài hơn prefix','false, vì so theo từng segment; ký tự sau "/api" phải là "/" hoặc hết chuỗi'], h:'Đọc storage.go:47. Biến rest là gì trong trường hợp này?'},
   {s:'bus', q:'Vì sao bus vừa có snapshot proxy:routes vừa có pub/sub?', o:['Pub/sub không lưu tin: edge mất kết nối lúc đó sẽ không bao giờ nhận; snapshot thì đọc lại được bất cứ lúc nào','Thừa, chỉ cần một trong hai','Snapshot chỉ để admin đọc lại','Redis bắt buộc có cả hai'], h:'Đọc doc comment đầu bus.go. Edge vừa restart thì nghe được tin cũ không?'},
   {s:'bus', q:'Event purge chỉ mang prefix chứ không mang danh sách key. Vì sao?', o:['Để tin nhắn nhỏ hơn 1 KB','Vì Redis không gửi được mảng','Mỗi edge có L1 riêng mà admin không nhìn thấy, nên admin chỉ nói "xoá dưới /img", edge tự tìm key trong RAM của nó','Vì purge chỉ xoá L2'], h:'listCache ở handlers.go:66 nói nó thấy được cái gì và không thấy cái gì.'},
   {s:'bus', q:'Redis restart và mất sạch dữ liệu. Snapshot được dựng lại nhờ đâu?', o:['Edge ghi lại snapshot từ RAM của nó','admin.Republish đọc Postgres và publish lại định kỳ','Không bao giờ, phải tạo lại route bằng tay','Postgres trigger tự đẩy sang Redis'], h:'Tìm chỗ gọi Republish trong cmd/admin/main.go.'},
@@ -392,7 +396,7 @@ const QS = [
   {s:'policy', q:'Origin trả một file 5 MiB cho route có cache. Client nhận gì?', o:['Không nhận gì, edge trả 502','Chỉ 1 MiB đầu','Body rỗng vì store đã đọc hết','Đủ 5 MiB; edge chỉ không lưu vào cache'], h:'store ở chain.go:115: đọc bao nhiêu byte, rồi dùng MultiReader để làm gì?'},
   {s:'policy', q:'Route TTL 600s nhưng L1 chỉ giữ tối đa 10s. Vì sao?', o:['Tin purge tới L1 qua pub/sub có thể bị lỡ; giới hạn 10s chặn L1 cũ quá lâu','RAM của edge nhỏ','Go GC xoá map sau 10s','Redis yêu cầu như vậy'], h:'Đọc comment của forLocal ở chain.go:140, rồi nhớ lại câu 9.'},
   {s:'policy', q:'Hiện tại "/a?x=1&y=2" và "/a?y=2&x=1" dùng cache key thế nào?', o:['Cùng một key','Hai key khác nhau, origin bị hỏi hai lần','Lỗi vì query trùng','Key chỉ có path, query bị bỏ'], h:'cacheKey trả về r.URL.RequestURI(). Đây cũng là bài thực hành số 4.'},
-  {s:'sync', q:'Lúc reload, edge không đọc được snapshot vì Redis lỗi. Nó làm gì?', o:['Xoá hết route, mọi request nhận 404','Panic để orchestrator restart','Giữ bảng route cũ và log warning','Chuyển sang đọc Postgres'], h:'reload ở sync.go:66, nhánh err != nil.'},
+  {s:'sync', q:'Lúc reload, edge không đọc được snapshot vì Redis lỗi. Nó làm gì?', o:['Xoá hết route, mọi request nhận 404','Panic để orchestrator restart','Giữ bảng route cũ và log warning','Chuyển sang đọc Postgres'], h:'reload ở sync.go:93, nhánh err != nil.'},
   {s:'admin', q:'POST /api/routes với {"prefix":"api","upstream":"localhost:9000"}. Kết quả?', o:['201, route được lưu','Lưu vào Postgres nhưng edge bỏ qua','500 vì Postgres từ chối','400 từ cleanRoute; không ghi DB, không publish'], h:'validate.go:14. Có hai lỗi trong body này, hàm dừng ở lỗi nào trước?'}
 ];
 const EX = [
@@ -402,9 +406,9 @@ const EX = [
   {n:4, t:'Chuẩn hoá query', l:'Vừa. Một dòng nhưng phải hiểu vì sao.', f:'internal/edge/policy.go:40', test:'TestCacheKeyIgnoresQueryOrder', ok:'Thứ tự tham số không đổi key; giá trị hoặc path khác thì key khác', h:'url.Values.Encode() sắp xếp theo tên. Nghĩ xem path không có query thì key nên trông thế nào.'},
   {n:5, t:'Chống cache stampede', l:'Khó. Concurrency.', f:'internal/edge/chain.go, thêm một bước giữa fromShared và fromOrigin', test:'TestOneOriginFetchPerKey', ok:'20 request đồng thời cho cùng key chỉ gọi origin một lần', h:'Một mutex cho mỗi key, hoặc golang.org/x/sync/singleflight. Lấy được khoá rồi thì kiểm tra lại L1 trước khi gọi c.Next().'},
   {n:6, t:'Giới hạn L1 bằng LRU', l:'Vừa. Cấu trúc dữ liệu.', f:'internal/storage/memory/cache.go:22', test:'TestCacheEvictsLeastRecentlyUsed', ok:'Quá MaxEntries thì xoá entry lâu không dùng nhất; Get cũng tính là dùng', h:'container/list cộng map, hoặc lưu "lần dùng cuối" rồi quét tìm nhỏ nhất. Nói trong PR vì sao bạn chọn cách đó.'},
-  {n:7, t:'Khoá admin bằng token', l:'Vừa. Bảo mật cơ bản.', f:'internal/admin/admin.go:37, internal/ui/index.html:83', test:'TestToken', ok:'/api không token hoặc sai token thì 401; đúng thì 200; trang UI ở / vẫn mở; UI gửi được token', h:'api.Use(middleware). So sánh bằng crypto/subtle.ConstantTimeCompare. Token rỗng thì không kiểm. UI giữ token trong localStorage.'},
+  {n:7, t:'Khoá admin bằng token', l:'Vừa. Bảo mật cơ bản.', f:'internal/admin/admin.go:40, internal/ui/index.html:96', test:'TestToken', ok:'/api không token hoặc sai token thì 401; đúng thì 200; trang UI ở / vẫn mở; UI gửi được token', h:'api.Use(middleware). So sánh bằng crypto/subtle.ConstantTimeCompare. Token rỗng thì không kiểm. UI giữ token trong localStorage.'},
   {n:8, t:'Timeout tới origin', l:'Khó. Context và lỗi.', f:'internal/edge/edge.go:33', test:'TestOriginTimeout', ok:'Origin treo thì client nhận 504 sau khoảng Edge.Timeout; origin chết vẫn là 502', h:'context.WithTimeout trên c.Request. ReverseProxy.ErrorHandler: errors.Is(err, context.DeadlineExceeded) thì 504, còn lại 502.'},
-  {n:9, t:'Tắt edge êm', l:'Vừa. Không có test tự động.', f:'cmd/edge/main.go:44', test:'Thử tay, ghi lại trong PR', ok:'Ctrl+C khi đang có request tới origin chậm: request đó vẫn trả đủ, rồi process thoát', h:'signal.NotifyContext với os.Interrupt và syscall.SIGTERM; ListenAndServe trong goroutine; srv.Shutdown với deadline. http.ErrServerClosed không phải lỗi.'},
+  {n:9, t:'Tắt edge êm', l:'Vừa. Không có test tự động.', f:'cmd/edge/main.go:56', test:'Thử tay, ghi lại trong PR', ok:'Ctrl+C khi đang có request tới origin chậm: request đó vẫn trả đủ, rồi process thoát', h:'signal.NotifyContext với os.Interrupt và syscall.SIGTERM; ListenAndServe trong goroutine; srv.Shutdown với deadline. http.ErrServerClosed không phải lỗi.'},
   {n:10, t:'Nhiều upstream, round-robin', l:'Khó, đề mở. Đụng cả hai plane.', f:'storage.Route, postgres, validate.go, chain.go', test:'Bạn tự viết', ok:'Một route có nhiều upstream, request chia lần lượt; dữ liệu cũ một upstream vẫn chạy', h:'Lưu mảng trong Postgres thế nào (text[] hay bảng con) và migrate dữ liệu đã có ra sao. Bộ đếm atomic.Uint64 theo route. Viết issue kỹ trước khi code.'}
 ];
 const L = 'ABCD', KEY = 'gp-answers';
