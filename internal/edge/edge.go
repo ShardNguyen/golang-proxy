@@ -85,7 +85,7 @@ func (e *Edge) requestID(c *gin.Context) {
 func newRequestID() string {
 	bytes := make([]byte, 16)
 	if _, err := rand.Read(bytes); err != nil {
-		panic(err)
+		return time.Now().Format("20060102-150405.000000")
 	}
 
 	return time.Now().Format("20060102-150405.000000") + "-" + hex.EncodeToString(bytes)
