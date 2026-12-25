@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +42,9 @@ type Edge struct {
 	shared storage.Cache // L2
 	routes atomic.Pointer[[]storage.Route]
 	log    *slog.Logger
+
+	stampedeMu    sync.RWMutex
+	stampedeLocks map[string]*sync.Mutex
 }
 
 // New returns an edge with no routes. Call SetRoutes or Sync to load them.
@@ -65,7 +69,7 @@ func (e *Edge) Handler() http.Handler {
 
 	// NoRoute catches every path, because the paths we proxy are only
 	// known at run time (they come from the control plane).
-	r.NoRoute(e.match, e.fromLocal, e.fromShared, e.fromOrigin)
+	r.NoRoute(e.match, e.fromLocal, e.fromShared, e.stopStampede, e.fromOrigin)
 	return r
 }
 

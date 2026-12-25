@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -72,6 +73,49 @@ func (e *Edge) fromShared(c *gin.Context) {
 	}
 	_ = e.local.Set(c.Request.Context(), key.(string), forLocal(entry))
 	write(c, entry, hitShared)
+}
+
+func (e *Edge) stopStampede(c *gin.Context) {
+	// If the request is not cacheable, go straight to the origin.
+	key, ok := c.Get(ctxKey)
+	if !ok {
+		c.Next()
+		return
+	}
+
+	// Get the cache key
+	k := key.(string)
+
+	// Get a lock for this cache key
+	e.stampedeMu.RLock()
+	lock := e.stampedeLocks[k]
+	e.stampedeMu.RUnlock()
+
+	// If stampede lock map is nil, create one
+	// If the map does not contain a lock for this cache key, create one
+	if lock == nil {
+		e.stampedeMu.Lock()
+		if e.stampedeLocks == nil {
+			e.stampedeLocks = make(map[string]*sync.Mutex)
+		}
+		lock = e.stampedeLocks[k]
+		if lock == nil {
+			lock = &sync.Mutex{}
+			e.stampedeLocks[k] = lock
+		}
+		e.stampedeMu.Unlock()
+	}
+
+	// Lock the mutex for this cache key to prevent stampede
+	lock.Lock()
+	defer lock.Unlock()
+
+	entry, hit, _ := e.local.Get(c.Request.Context(), k)
+	if hit {
+		write(c, entry, hitLocal)
+		return
+	}
+	c.Next()
 }
 
 // fromOrigin forwards the request with httputil.ReverseProxy and, on the
