@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -75,6 +74,7 @@ func (e *Edge) fromShared(c *gin.Context) {
 	write(c, entry, hitShared)
 }
 
+// stopStampede ensures that only one request for a given cache key is sent to the origin at a time.
 func (e *Edge) stopStampede(c *gin.Context) {
 	// If the request is not cacheable, go straight to the origin.
 	key, ok := c.Get(ctxKey)
@@ -83,38 +83,36 @@ func (e *Edge) stopStampede(c *gin.Context) {
 		return
 	}
 
-	// Get the cache key
+	// Reads the key from gin.Context
 	k := key.(string)
 
-	// Get a lock for this cache key
-	e.stampedeMu.RLock()
-	lock := e.stampedeLocks[k]
-	e.stampedeMu.RUnlock()
+	ran := false
 
-	// If stampede lock map is nil, create one
-	// If the map does not contain a lock for this cache key, create one
-	if lock == nil {
-		e.stampedeMu.Lock()
-		if e.stampedeLocks == nil {
-			e.stampedeLocks = make(map[string]*sync.Mutex)
+	// Use singleflight to ensure that only one request for the same key is sent to the origin at a time.
+	// If another request for the same key comes in while the first one is still in flight,
+	// it will wait for the first one to complete and then use its result.
+	e.flight.Do(k, func() (any, error) {
+		ran = true
+		entry, hit, _ := e.local.Get(c.Request.Context(), k)
+		if hit {
+			write(c, entry, hitLocal)
+			return nil, nil
 		}
-		lock = e.stampedeLocks[k]
-		if lock == nil {
-			lock = &sync.Mutex{}
-			e.stampedeLocks[k] = lock
-		}
-		e.stampedeMu.Unlock()
+		c.Next()
+		return nil, nil
+	})
+
+	// Only the first request for a given key will reach this point.
+	if ran {
+		return
 	}
-
-	// Lock the mutex for this cache key to prevent stampede
-	lock.Lock()
-	defer lock.Unlock()
 
 	entry, hit, _ := e.local.Get(c.Request.Context(), k)
 	if hit {
 		write(c, entry, hitLocal)
 		return
 	}
+
 	c.Next()
 }
 

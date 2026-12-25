@@ -3,8 +3,8 @@
 // Every request walks the same chain of gin handlers. Each step either
 // answers and stops the chain (c.Abort), or passes to the next one:
 //
-//	match → fromLocal → fromShared → fromOrigin
-//	  │         │            │            └ ask the origin, maybe store the reply
+//	match → fromLocal → fromShared → stopStampede →fromOrigin
+//	  │         │            │            				└ ask the origin, maybe store the reply
 //	  │         │            └ L2: Redis, shared by every edge
 //	  │         └ L1: this process's memory
 //	  └ pick a route by longest prefix; 404 if none
@@ -17,7 +17,6 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +24,7 @@ import (
 	"encoding/hex"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 
 	"golang-proxy/internal/storage"
 )
@@ -43,8 +43,7 @@ type Edge struct {
 	routes atomic.Pointer[[]storage.Route]
 	log    *slog.Logger
 
-	stampedeMu    sync.RWMutex
-	stampedeLocks map[string]*sync.Mutex
+	flight singleflight.Group
 }
 
 // New returns an edge with no routes. Call SetRoutes or Sync to load them.
